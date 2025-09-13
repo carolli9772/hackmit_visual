@@ -74,7 +74,7 @@ export default function LoginModal({ onLogin }) {
   if (!visible) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center">
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
       <div className="bg-white p-6 rounded w-96">
         <h3 className="text-xl mb-4">Sign in / Sign up</h3>
 
