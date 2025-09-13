@@ -3,6 +3,7 @@ import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import Home from "./components/Home";
 import Profile from "./components/Profile";
+import MusicBackground from "./components/MusicBackground";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LoginModal from "./components/LoginModal";
 import API, { setAuth } from "./utils/api";
@@ -43,17 +44,21 @@ export default function App(){
 
   return (
     <BrowserRouter>
-      <Navbar user={user} onMenuClick={() => setSidebarOpen(true)} onLogout={handleLogout} />
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} onLogout={handleLogout} />
-      <div className="p-6">
-        <Routes>
-          <Route path="/" element={<Home user={user} onLogin={onLogin} />} />
-          <Route path="/profile" element={<Profile user={user} />} />
-          {/* add routes for /social and /settings if you create them */}
-        </Routes>
+      <div className="min-h-screen bg-white relative">
+        <MusicBackground />
+        <div className="relative z-10">
+          <Navbar user={user} onMenuClick={() => setSidebarOpen(true)} onLogout={handleLogout} />
+          <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} onLogout={handleLogout} />
+          <div className="p-6">
+            <Routes>
+              <Route path="/" element={<Home user={user} onLogin={onLogin} />} />
+              <Route path="/profile" element={<Profile user={user} />} />
+              {/* add routes for /social and /settings if you create them */}
+            </Routes>
+          </div>
+        </div>
+        <LoginModal onLogin={onLogin} />
       </div>
-
-      <LoginModal onLogin={onLogin} />
     </BrowserRouter>
   );
 }
