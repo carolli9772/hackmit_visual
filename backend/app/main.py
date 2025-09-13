@@ -1,7 +1,7 @@
 import os
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
-from sqlmodel import Session, create_engine
+from sqlmodel import Session, create_engine, select
 from .auth import engine, create_access_token, verify_password, get_password_hash, get_user_by_email, get_current_user
 from .crud import init_db, create_user, create_project, update_project_video_path
 from .models import User, Project

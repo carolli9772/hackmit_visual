@@ -1,3 +1,4 @@
+import os
 from passlib.context import CryptContext
 from jose import jwt, JWTError
 from datetime import datetime, timedelta
@@ -7,8 +8,8 @@ from sqlmodel import Session, select
 from .models import User
 from sqlmodel import create_engine
 
-# Config (in production keep secret)
-SECRET_KEY = "change-this-secret"
+# Config
+SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 

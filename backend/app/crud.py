@@ -1,4 +1,4 @@
-from sqlmodel import Session, select
+from sqlmodel import Session, select, SQLModel
 from .models import User, Project
 from .auth import get_password_hash
 from .auth import engine
