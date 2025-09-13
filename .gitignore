@@ -137,6 +137,8 @@ celerybeat.pid
 *.sage.py
 
 # Environments
+frontend/.env
+backend/.env
 .env
 .envrc
 .venv

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from "react";
-import API from "../utils/api";
+import API, { setAuth } from "../utils/api";
 import { GoogleLogin } from "@react-oauth/google";
 
 export default function LoginModal({ onLogin }) {
   const [visible, setVisible] = useState(false);
+
   useEffect(() => {
     const btn = document.getElementById("openLogin");
     if (btn) btn.onclick = () => setVisible(true);
@@ -22,9 +23,10 @@ export default function LoginModal({ onLogin }) {
         email,
         password: pw,
         name,
-      }); // ✅ send JSON body instead of params
-      localStorage.setItem("token", res.data.access_token);
-      onLogin(res.data.access_token, res.data.user);
+      });
+      const { access_token, user } = res.data;
+      setAuth(access_token); // ✅ save token + update Axios
+      onLogin(access_token, user);
       setVisible(false);
     } catch (e) {
       alert("Register error: " + (e?.response?.data?.detail || e.message));
@@ -39,9 +41,10 @@ export default function LoginModal({ onLogin }) {
       const res = await API.post("/api/auth/login", {
         email,
         password: pw,
-      }); // ✅ send JSON body instead of params
-      localStorage.setItem("token", res.data.access_token);
-      onLogin(res.data.access_token, res.data.user);
+      });
+      const { access_token, user } = res.data;
+      setAuth(access_token); // ✅ save token + update Axios
+      onLogin(access_token, user);
       setVisible(false);
     } catch (e) {
       alert("Login error: " + (e?.response?.data?.detail || e.message));
@@ -54,10 +57,10 @@ export default function LoginModal({ onLogin }) {
   async function handleGoogleLogin(credentialResponse) {
     try {
       const id_token = credentialResponse.credential;
-      console.log("Google credential received:", id_token?.slice(0, 20), "..."); // debug
-      const res = await API.post("/api/auth/google", { id_token }); // ✅ send JSON
+      console.log("Google credential received:", id_token?.slice(0, 20), "...");
+      const res = await API.post("/api/auth/google", { id_token });
       const { access_token, user } = res.data;
-      localStorage.setItem("token", access_token);
+      setAuth(access_token); // ✅ save token + update Axios
       onLogin(access_token, user);
       setVisible(false);
     } catch (err) {
