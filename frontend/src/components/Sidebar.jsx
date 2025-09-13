@@ -87,15 +87,6 @@ export default function Sidebar({ open, onClose, onLogout }) {
                 Settings
               </Link>
             </li>
-
-            <li>
-              <button
-                onClick={() => { onClose?.(); onLogout?.(); }}
-                className="w-full text-left px-4 py-3 rounded hover:bg-slate-50"
-              >
-                Logout
-              </button>
-            </li>
           </ul>
         </nav>
 
