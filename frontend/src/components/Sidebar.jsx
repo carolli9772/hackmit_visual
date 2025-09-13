@@ -40,29 +40,29 @@ export default function Sidebar({ open, onClose, onLogout }) {
         className={`fixed left-0 top-0 bottom-0 z-50 w-72 max-w-full bg-white shadow-2xl transform transition-transform
                     ${open ? "translate-x-0" : "-translate-x-full"}`}
       >
-        <div className="flex items-center justify-between px-4 py-4 border-b">
+        <div className="flex items-center justify-between px-6 py-6 border-b border-sage/20">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-md bg-gradient-to-br from-indigo-600 to-pink-500 flex items-center justify-center text-white font-bold">
-              SS
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-sage to-peach flex items-center justify-center text-white font-light">
+              ♪
             </div>
-            <div className="text-lg font-semibold">SynestheSite</div>
+            <div className="text-lg font-medium text-gray-800 tracking-wide">SynestheSite</div>
           </div>
           <button
             onClick={onClose}
             aria-label="Close menu"
-            className="p-2 rounded hover:bg-slate-100"
+            className="p-2 rounded-full hover:bg-sage/10 text-gray-700 transition-colors"
           >
             ✕
           </button>
         </div>
 
-        <nav className="px-2 py-4">
-          <ul className="flex flex-col gap-1">
+        <nav className="px-4 py-6">
+          <ul className="flex flex-col gap-2">
             <li>
               <Link
                 to="/profile"
                 onClick={onClose}
-                className="block px-4 py-3 rounded hover:bg-slate-50"
+                className="block px-6 py-3 rounded-full hover:bg-sage/10 text-gray-600 hover:text-gray-800 transition-all font-medium"
               >
                 Profile
               </Link>
@@ -72,7 +72,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
               <Link
                 to="/social"
                 onClick={onClose}
-                className="block px-4 py-3 rounded hover:bg-slate-50"
+                className="block px-6 py-3 rounded-full hover:bg-peach/10 text-gray-600 hover:text-gray-800 transition-all font-medium"
               >
                 Social
               </Link>
@@ -82,7 +82,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
               <Link
                 to="/settings"
                 onClick={onClose}
-                className="block px-4 py-3 rounded hover:bg-slate-50"
+                className="block px-6 py-3 rounded-full hover:bg-cream/20 text-gray-600 hover:text-gray-800 transition-all font-medium"
               >
                 Settings
               </Link>
@@ -91,7 +91,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
             <li>
               <button
                 onClick={() => { onClose?.(); onLogout?.(); }}
-                className="w-full text-left px-4 py-3 rounded hover:bg-slate-50"
+                className="w-full text-left px-6 py-3 rounded-full hover:bg-rose/10 text-gray-600 hover:text-rose transition-all font-medium"
               >
                 Logout
               </button>
@@ -99,8 +99,8 @@ export default function Sidebar({ open, onClose, onLogout }) {
           </ul>
         </nav>
 
-        <div className="mt-auto px-4 py-6 border-t text-sm text-gray-500">
-          <div>Made with ❤️ for the hackathon</div>
+        <div className="mt-auto px-6 py-6 border-t border-sage/20 text-sm text-gray-500">
+          <div className="font-medium tracking-wide">Made with ♪ for the hackathon</div>
         </div>
       </aside>
     </div>

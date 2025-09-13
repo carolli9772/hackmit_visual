@@ -2,4 +2,25 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body, #root { height: 100%; }
+html, body, #root {
+  height: 100%;
+  background-color: white;
+}
+
+/* Music animation */
+@keyframes float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-10px); }
+}
+
+.music-notes > * {
+  animation: float 4s ease-in-out infinite;
+}
+
+.music-notes > *:nth-child(2n) {
+  animation-delay: 1s;
+}
+
+.music-notes > *:nth-child(3n) {
+  animation-delay: 2s;
+}

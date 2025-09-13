@@ -1,6 +1,7 @@
 import os
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, create_engine, select
 from .auth import engine, create_access_token, verify_password, get_password_hash, get_user_by_email, get_current_user
 from .crud import init_db, create_user, create_project, update_project_video_path
@@ -10,6 +11,15 @@ import aiofiles
 from pathlib import Path
 
 app = FastAPI(title="Synesthesia Hack Backend")
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # ensure DB
 init_db()
