@@ -5,6 +5,7 @@ import aiofiles
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict
+import boto3
 
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -18,14 +19,15 @@ load_dotenv()
 import os
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 
-from .auth import (
-    engine,
+from .database import engine
+from .auth_utils import (
     create_access_token,
     verify_password,
     get_password_hash,
     get_user_by_email,
     get_current_user,
 )
+from .aws_utils import upload_file_to_s3, generate_presigned_url
 from .crud import init_db, create_user, create_project, update_project_video_path
 from .models import User, Project
 from .audio_processor import generate_wallpaper_video
@@ -62,6 +64,17 @@ class ConnectionManager:
 manager = ConnectionManager()
 executor = ThreadPoolExecutor(max_workers=2)  # Limit concurrent video generations
 
+# S3 download helper function
+def download_from_s3(s3_url: str, local_path: str):
+    """Download an S3 file (given by URL) to a local path."""
+    try:
+        key = s3_url.split(".com/")[1]  # Extract key from URL
+        s3 = boto3.client("s3")
+        s3.download_file(BUCKET_NAME, key, local_path)
+        return local_path
+    except Exception as e:
+        raise RuntimeError(f"Failed to download from S3: {e}")
+
 # Enable CORS for frontend origins
 origins = [
     "http://localhost:3000",
@@ -87,6 +100,10 @@ VIDEO_DIR = MEDIA_DIR / "videos"
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
+# S3 Configuration
+BUCKET_NAME = "hackmitvisual"
+s3 = boto3.client("s3")
+
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")  # from backend/.env
 
 # --------------------------
@@ -94,6 +111,11 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")  # from backend/.env
 # --------------------------
 class GoogleToken(BaseModel):
     id_token: str
+
+class ProfileUpdate(BaseModel):
+    name: str
+    email: str
+    bio: str | None = None
 
 # --------------------------
 # Auth endpoints
@@ -174,18 +196,26 @@ def google_login(payload: GoogleToken):
 async def upload_audio(
     file: UploadFile = File(...), current_user: User = Depends(get_current_user)
 ):
-    # Save audio to disk
+    # Validate file type
     ext = Path(file.filename).suffix.lower()
     if ext not in [".mp3", ".wav", ".m4a", ".flac", ".ogg"]:
         raise HTTPException(400, "Unsupported file type")
 
-    out_path = AUDIO_DIR / f"{current_user.id}_{int(os.times()[4] * 1000)}{ext}"
-    async with aiofiles.open(out_path, "wb") as f:
+    # Save to temporary file first
+    temp_path = f"/tmp/{current_user.id}_{int(os.times()[4] * 1000)}{ext}"
+    async with aiofiles.open(temp_path, "wb") as f:
         contents = await file.read()
         await f.write(contents)
 
-    proj = create_project(current_user.id, str(out_path))
-    return {"project_id": proj.id, "audio_path": str(out_path)}
+    # Upload to S3
+    key = f"users/{current_user.id}/audios/{Path(temp_path).name}"
+    s3_url = upload_file_to_s3(temp_path, BUCKET_NAME, key)
+
+    # Clean up temp file
+    os.remove(temp_path)
+
+    proj = create_project(current_user.id, s3_url)
+    return {"project_id": proj.id, "audio_path": s3_url}
 
 @app.websocket("/ws/progress/{project_id}")
 async def websocket_progress(websocket: WebSocket, project_id: str):
@@ -210,11 +240,14 @@ async def generate_project(
         if not proj or proj.user_id != current_user.id:
             raise HTTPException(404, "Project not found")
 
-    # Generate video with progress updates
-    audio_path = proj.audio_path
-    out_video = VIDEO_DIR / f"proj_{project_id}.mp4"
+    # Download audio from S3 to temporary file
+    ext = Path(proj.audio_path).suffix
+    temp_audio = f"/tmp/proj_{project_id}{ext}"
+    temp_video = f"/tmp/proj_{project_id}.mp4"
 
     try:
+        download_from_s3(proj.audio_path, temp_audio)
+
         # Create progress callback for WebSocket updates
         async def progress_callback(progress: float):
             await manager.send_progress(str(project_id), progress)
@@ -224,18 +257,36 @@ async def generate_project(
         await loop.run_in_executor(
             executor,
             lambda: generate_wallpaper_video(
-                audio_path,
-                str(out_video),
+                temp_audio,
+                temp_video,
                 progress_callback=lambda p: asyncio.run_coroutine_threadsafe(
                     progress_callback(p), loop
                 ).result() if p else None
             )
         )
 
+        # Upload video to S3
+        video_key = f"users/{current_user.id}/videos/proj_{project_id}.mp4"
+        s3_video_url = upload_file_to_s3(temp_video, BUCKET_NAME, video_key)
+
         # Send completion
         await manager.send_progress(str(project_id), 1.0)
 
+        # Clean up temp files
+        for temp_file in [temp_audio, temp_video]:
+            try:
+                os.remove(temp_file)
+            except FileNotFoundError:
+                pass
+
     except Exception as e:
+        # Clean up temp files on error
+        for temp_file in [temp_audio, temp_video]:
+            try:
+                os.remove(temp_file)
+            except FileNotFoundError:
+                pass
+
         # Send error via WebSocket
         if str(project_id) in manager.active_connections:
             try:
@@ -247,8 +298,8 @@ async def generate_project(
                 pass
         raise HTTPException(500, f"Generation failed: {e}")
 
-    update_project_video_path(project_id, str(out_video))
-    return {"project_id": project_id, "video_path": str(out_video)}
+    update_project_video_path(project_id, s3_video_url)
+    return {"project_id": project_id, "video_path": s3_video_url}
 
 
 @app.get("/api/projects/{project_id}/video")
@@ -260,11 +311,13 @@ def get_project_video(
         if not proj or proj.user_id != current_user.id or not proj.video_path:
             raise HTTPException(404, "Video not found")
 
-    return FileResponse(
-        proj.video_path,
-        media_type="video/mp4",
-        filename=Path(proj.video_path).name,
-    )
+    # Extract key from S3 URL
+    try:
+        key = proj.video_path.split(".com/")[1]
+        presigned_url = generate_presigned_url(BUCKET_NAME, key, expires=3600)
+        return {"url": presigned_url}
+    except Exception as e:
+        raise HTTPException(500, f"Could not generate presigned URL: {e}")
 
 # --------------------------
 # Profile endpoint
@@ -277,15 +330,25 @@ def get_profile(current_user: User = Depends(get_current_user)):
             .where(Project.user_id == current_user.id)
             .order_by(Project.created_at.desc())
         ).all()
-        data = [
-            {
+
+        project_data = []
+        for p in projects:
+            # Generate presigned video URL if video exists
+            video_url = None
+            if p.video_path:
+                try:
+                    key = p.video_path.split(f"{BUCKET_NAME}.s3.amazonaws.com/")[-1]
+                    video_url = generate_presigned_url(BUCKET_NAME, key)
+                except Exception as e:
+                    print("Presigned URL error:", e)
+
+            project_data.append({
                 "id": p.id,
                 "title": p.title,
-                "video_path": p.video_path,
+                "video_path": p.video_path,  # Raw S3 URL stored in DB
+                "video_url": video_url,      # Presigned URL for frontend
                 "audio_path": p.audio_path,
-            }
-            for p in projects
-        ]
+            })
 
     return {
         "user": {
@@ -293,6 +356,23 @@ def get_profile(current_user: User = Depends(get_current_user)):
             "name": current_user.name,
             "bio": current_user.bio,
         },
-        "projects": data,
+        "projects": project_data,
     }
+
+@app.put("/api/profile")
+def update_profile(update: ProfileUpdate, current_user: User = Depends(get_current_user)):
+    with Session(engine) as session:
+        user = session.get(User, current_user.id)
+        if not user:
+            raise HTTPException(404, "User not found")
+
+        user.name = update.name
+        user.email = update.email
+        user.bio = update.bio
+
+        session.add(user)
+        session.commit()
+        session.refresh(user)
+
+        return {"user": user}
 

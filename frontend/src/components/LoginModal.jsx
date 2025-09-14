@@ -15,7 +15,7 @@ export default function LoginModal({ onLogin }) {
   const [name, setName] = useState("");
 
   // ----------------------
-  // Register with email/password
+  // Register
   // ----------------------
   async function register() {
     try {
@@ -25,7 +25,11 @@ export default function LoginModal({ onLogin }) {
         name,
       });
       const { access_token, user } = res.data;
-      setAuth(access_token); // ✅ save token + update Axios
+
+      // Save token persistently
+      localStorage.setItem("token", access_token);
+      setAuth(access_token);
+
       onLogin(access_token, user);
       setVisible(false);
     } catch (e) {
@@ -34,7 +38,7 @@ export default function LoginModal({ onLogin }) {
   }
 
   // ----------------------
-  // Login with email/password
+  // Login
   // ----------------------
   async function login() {
     try {
@@ -43,7 +47,11 @@ export default function LoginModal({ onLogin }) {
         password: pw,
       });
       const { access_token, user } = res.data;
-      setAuth(access_token); // ✅ save token + update Axios
+
+      // Save token persistently
+      localStorage.setItem("token", access_token);
+      setAuth(access_token);
+
       onLogin(access_token, user);
       setVisible(false);
     } catch (e) {
@@ -52,7 +60,7 @@ export default function LoginModal({ onLogin }) {
   }
 
   // ----------------------
-  // Google login handler
+  // Google login
   // ----------------------
   async function handleGoogleLogin(credentialResponse) {
     try {
@@ -64,8 +72,12 @@ export default function LoginModal({ onLogin }) {
       console.log("POST request successful, response:", res);
 
       const { access_token, user } = res.data;
+
+      // Save token persistently
+      localStorage.setItem("token", access_token);
       console.log("Google login successful:", { access_token: access_token?.slice(0, 20) + "...", user });
-      setAuth(access_token); // ✅ save token + update Axios
+      setAuth(access_token);
+
       onLogin(access_token, user);
       setVisible(false);
     } catch (err) {

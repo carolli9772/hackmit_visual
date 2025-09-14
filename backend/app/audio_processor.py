@@ -1,11 +1,12 @@
 import os, math, tempfile, numpy as np
 from moviepy.editor import VideoClip, AudioFileClip
 from PIL import Image, ImageDraw, ImageFilter
-import librosa
+import librosa, scipy.signal
 import librosa.display
 from typing import List, Dict, Any, Callable
 from datetime import timedelta
 from tqdm import tqdm
+import subprocess
 
 # --- color palettes for keys (12 tonics) --- 
 KEY_PALETTES = {
@@ -110,6 +111,15 @@ KEY_PALETTES = {
 
 TONIC_NAMES = ["CM", "GM", "DM", "AM", "EM", "BM", "F#M", "C#M", "AbM", "BbM", "EbM", "FM", "Am", "Em", "Bm", "F#m", "C#m", "G#m", "A#m", "Dm", "Gm", "Cm", "Fm"]
 
+def ensure_wav(audio_path):
+    """
+    Convert audio to a temporary WAV file for MoviePy compatibility.
+    """
+    wav_path = os.path.splitext(audio_path)[0] + "_temp.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-i", audio_path, "-ac", "2", "-ar", "44100", wav_path
+    ], check=True)
+    return wav_path
 def estimate_key(y, sr):
     # Krumhansl-Schmuckler key-finding algorithm
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
@@ -212,34 +222,46 @@ def choose_palette_for_key(key_str):
 
 def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia", fps=24, progress_callback: Callable[[float], None] = None):
     """
-    Loads audio, extracts features, then renders a video where:
-    - main shape pulses at tempo
-    - sharpness depends on spectral centroid
-    - saturation depends on RMS
-    - small embellishments appear at high-frequency events
+    Loads audio, extracts features, then renders a video with synced audio.
     """
-    # load audio
+    # --- STEP 1: load audio for analysis (librosa) ---
     y, sr = librosa.load(audio_path, sr=22050, mono=True)
-    duration = librosa.get_duration(y=y, sr=sr)
+
+    # Split audio into harmonic (melody/chords) and percussive (drums) layers
+    y_harmonic, y_percussive = librosa.effects.hpss(y)
+
+    # Treat harmonic as "background music"
+    analysis_bg = detect_beats_and_onsets(y_harmonic, sr)
+    bg_rms = analysis_bg["frame_rms"]
+    bg_frame_times = analysis_bg["frame_times"]
+
+    # Normalize background energy
+    bg_rms_norm = (bg_rms - bg_rms.min()) / (bg_rms.max() - bg_rms.min() + 1e-6)
+
+    # (Optional) You can also use y_percussive to drive drum stripes/flashes
+    analysis_drums = detect_beats_and_onsets(y_percussive, sr)
+    drum_rms = analysis_drums["frame_rms"]
+    drum_frame_times = analysis_drums["frame_times"]
+    drum_rms_norm = (drum_rms - drum_rms.min()) / (drum_rms.max() - drum_rms.min() + 1e-6)
+
+    # Detect beats and onsets
     analysis = detect_beats_and_onsets(y, sr)
     inst = detect_instrument_events(y, sr)
     key = estimate_key(y, sr)
     palette = choose_palette_for_key(key)
 
-    # normalize feature arrays to 0..1
+    # normalize feature arrays
     centroid = analysis["frame_centroid"]
     rms = analysis["frame_rms"]
-    # avoid zero-divide
-    if centroid.max() - centroid.min() > 1e-6:
-        centroid_norm = (centroid - centroid.min()) / (centroid.max() - centroid.min())
-    else:
-        centroid_norm = np.zeros_like(centroid)
-    if rms.max() - rms.min() > 1e-6:
-        rms_norm = (rms - rms.min()) / (rms.max() - rms.min())
-    else:
-        rms_norm = np.zeros_like(rms)
 
+    centroid_norm = (centroid - centroid.min()) / (centroid.max() - centroid.min() + 1e-6)
+    rms_norm = (rms - rms.min()) / (rms.max() - rms.min() + 1e-6)
     frame_times = analysis["frame_times"]
+
+    # --- STEP 2: load audio for MoviePy (convert if needed) ---
+    wav_path = ensure_wav(audio_path)
+    audio = AudioFileClip(wav_path)
+    duration = audio.duration
 
     # helper to sample centroid/rms at time t
     def sample_feature(t, times, arr, default=0.0):
@@ -254,6 +276,7 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
     beat_times = analysis["beat_times"]
     # create a beat envelope function (attenuated Gaussian at beats)
+
     def beat_envelope(t):
         # take nearest beat
         if len(beat_times) == 0:
@@ -287,13 +310,14 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
         # sample features
         c = sample_feature(t, frame_times, centroid_norm)
         r = sample_feature(t, frame_times, rms_norm)
+        bg = sample_feature(t, bg_frame_times, bg_rms_norm)
 
         # base image with black background
         img = Image.new("RGB", (W, H), (0, 0, 0))
         draw = ImageDraw.Draw(img)
 
         # main radius modulated by beat + rms
-        base_radius = int(min(W, H) * 0.28)
+        base_radius = int(min(W, H) * 0.25)
         pulse = beat_envelope(t) * (0.35 + 0.65 * r)
         radius = int(base_radius * (1.0 + 0.6 * pulse))
 
@@ -323,10 +347,19 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
         blur_amount = max(0, 12 - int(c * 12))  # Reduced max blur for performance
         if blur_amount > 2:  # Skip very light blur for performance
             shape = shape.filter(ImageFilter.GaussianBlur(radius=blur_amount))
+        img.paste(shape, (0, 0), shape)
 
-        img.paste(shape, (0,0), shape)
+        # --- Background harmonic layer: pinker circle ---
+        if bg > 0.3:
+            bg_radius = int(base_radius * (1.3 + 0.5 * bg))
+            pink = (255, 105, 180)  # hot pink
+            draw.ellipse(
+                (center[0]-bg_radius, center[1]-bg_radius, center[0]+bg_radius, center[1]+bg_radius),
+                outline=pink,
+                width=6
+            )
 
-        # small embellishments: twinkles (high events)
+        # --- Twinkles (high events) ---
         for te in twinkles:
             dt = abs(t - te)
             if dt < 0.08:
@@ -345,7 +378,7 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
                 draw.ellipse((x-size, y-size, x+size, y+size), fill=twinkle_color + (alpha,))
 
-        # bass hits -> subtle radial rings
+        # --- Bass hits: radial rings ---
         for bh in bass_hits:
             dt = t - bh
             if 0 <= dt < 0.5:
@@ -405,6 +438,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
 
         return np.array(img)
+
+
 
     # build video clip
     clip = VideoClip(make_frame, duration=duration)
