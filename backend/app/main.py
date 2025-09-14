@@ -66,11 +66,29 @@ executor = ThreadPoolExecutor(max_workers=2)  # Limit concurrent video generatio
 
 # S3 download helper function
 def download_from_s3(s3_url: str, local_path: str):
-    """Download an S3 file (given by URL) to a local path."""
+    """Download an S3 file (given by URL) to a local path with optimized settings."""
     try:
         key = s3_url.split(".com/")[1]  # Extract key from URL
-        s3 = boto3.client("s3")
-        s3.download_file(BUCKET_NAME, key, local_path)
+
+        # Optimized S3 client configuration
+        from botocore.config import Config
+        config = Config(
+            region_name='us-east-1',  # Adjust to your bucket region
+            retries={'max_attempts': 3, 'mode': 'adaptive'},
+            max_pool_connections=50
+        )
+        s3_client = boto3.client("s3", config=config)
+
+        # Use optimized transfer configuration
+        from boto3.s3.transfer import TransferConfig
+        transfer_config = TransferConfig(
+            multipart_threshold=1024 * 25,  # 25MB
+            max_concurrency=10,
+            multipart_chunksize=1024 * 25,
+            use_threads=True
+        )
+
+        s3_client.download_file(BUCKET_NAME, key, local_path, Config=transfer_config)
         return local_path
     except Exception as e:
         raise RuntimeError(f"Failed to download from S3: {e}")
