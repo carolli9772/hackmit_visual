@@ -7,8 +7,9 @@ from typing import List, Dict, Any, Callable
 from datetime import timedelta
 from tqdm import tqdm
 import subprocess
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 import threading
+from queue import Queue
+import traceback
 
 # --- color palettes for keys (12 tonics) --- 
 KEY_PALETTES = {
@@ -266,54 +267,6 @@ def detect_harmonic_changes(y, sr):
 
     return harmonic_events.tolist()
 
-def parallel_audio_analysis(y, sr):
-    """
-    Run all audio analysis functions in parallel for significant speedup.
-    """
-    results = {}
-
-    def analyze_beats_and_onsets():
-        results['beats_onsets'] = detect_beats_and_onsets(y, sr)
-
-    def analyze_instruments():
-        results['instruments'] = detect_instrument_events(y, sr)
-
-    def analyze_harmonics():
-        results['harmonics'] = detect_harmonic_changes(y, sr)
-
-    def analyze_key():
-        results['key'] = estimate_key(y, sr)
-
-    def analyze_hpss():
-        y_harmonic, y_percussive = librosa.effects.hpss(y)
-
-        # Analyze both layers in parallel
-        bg_analysis = detect_beats_and_onsets(y_harmonic, sr)
-        drum_analysis = detect_beats_and_onsets(y_percussive, sr)
-
-        results['hpss'] = {
-            'y_harmonic': y_harmonic,
-            'y_percussive': y_percussive,
-            'bg_analysis': bg_analysis,
-            'drum_analysis': drum_analysis
-        }
-
-    # Run all analysis functions in parallel
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        futures = [
-            executor.submit(analyze_beats_and_onsets),
-            executor.submit(analyze_instruments),
-            executor.submit(analyze_harmonics),
-            executor.submit(analyze_key),
-            executor.submit(analyze_hpss)
-        ]
-
-        # Wait for all to complete
-        for future in futures:
-            future.result()
-
-    return results
-
 def choose_palette_for_key(key_str):
     tonic = key_str.split()[0]
     palettes = KEY_PALETTES.get(tonic, list(KEY_PALETTES.values())[0])
@@ -328,40 +281,29 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
     # --- STEP 1: load audio for analysis (librosa) ---
     y, sr = librosa.load(audio_path, sr=22050, mono=True)
 
-    # Progress update for analysis phase
-    if progress_callback:
-        progress_callback(0.1)  # 10% - loaded audio
+    # Split audio into harmonic (melody/chords) and percussive (drums) layers
+    y_harmonic, y_percussive = librosa.effects.hpss(y)
 
-    # --- PARALLEL ANALYSIS PHASE ---
-    print("Running parallel audio analysis...")
-    parallel_results = parallel_audio_analysis(y, sr)
-
-    # Extract results
-    analysis = parallel_results['beats_onsets']
-    inst = parallel_results['instruments']
-    harmonic_events = parallel_results['harmonics']
-    key = parallel_results['key']
-    hpss_data = parallel_results['hpss']
-
-    # Extract HPSS data
-    y_harmonic = hpss_data['y_harmonic']
-    y_percussive = hpss_data['y_percussive']
-    analysis_bg = hpss_data['bg_analysis']
-    analysis_drums = hpss_data['drum_analysis']
-
+    # Treat harmonic as "background music"
+    analysis_bg = detect_beats_and_onsets(y_harmonic, sr)
     bg_rms = analysis_bg["frame_rms"]
     bg_frame_times = analysis_bg["frame_times"]
+
+    # Normalize background energy
     bg_rms_norm = (bg_rms - bg_rms.min()) / (bg_rms.max() - bg_rms.min() + 1e-6)
 
+    # (Optional) You can also use y_percussive to drive drum stripes/flashes
+    analysis_drums = detect_beats_and_onsets(y_percussive, sr)
     drum_rms = analysis_drums["frame_rms"]
     drum_frame_times = analysis_drums["frame_times"]
     drum_rms_norm = (drum_rms - drum_rms.min()) / (drum_rms.max() - drum_rms.min() + 1e-6)
 
+    # Detect beats and onsets
+    analysis = detect_beats_and_onsets(y, sr)
+    inst = detect_instrument_events(y, sr)
+    harmonic_events = detect_harmonic_changes(y, sr)
+    key = estimate_key(y, sr)
     palette = choose_palette_for_key(key)
-
-    # Progress update after analysis
-    if progress_callback:
-        progress_callback(0.3)  # 30% - completed analysis
 
     # normalize feature arrays
     centroid = analysis["frame_centroid"]
@@ -384,6 +326,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
         return float(arr[idx])
 
     W, H = 720, 900  # slightly rectangular to accommodate full circle animation
+    base_bg = tuple(int(palette[0].lstrip("#")[i:i+2], 16) for i in (0,2,4))
+    accent = tuple(int(palette[-1].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
     beat_times = analysis["beat_times"]
     # create a beat envelope function (attenuated Gaussian at beats)
@@ -408,29 +352,16 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
     from PIL import ImageFont
 
-    # Pre-compute expensive operations and palette colors
+    # Pre-compute some expensive operations
     total_frames = int(duration * fps)
     frame_progress = 0
-
-    # Pre-compute all palette colors for faster access during rendering
-    palette_colors = []
-    for color_hex in palette:
-        rgb = tuple(int(color_hex.lstrip("#")[i:i+2], 16) for i in (0,2,4))
-        palette_colors.append(rgb)
-
-    # Pre-compute base colors for performance
-    base_bg = palette_colors[0]
-    accent = palette_colors[-1]
 
     # MoviePy frame generator
     def make_frame(t):
         nonlocal frame_progress
         frame_progress += 1
         if progress_callback and frame_progress % 10 == 0:  # Update every 10 frames
-            # Map frame progress from 30% to 90% (analysis was 0-30%, leave 10% for final processing)
-            frame_completion = frame_progress / total_frames
-            overall_progress = 0.3 + (frame_completion * 0.6)  # 30% + (frame_progress * 60%)
-            progress_callback(overall_progress)
+            progress_callback(frame_progress / total_frames * 0.8)  # 80% for rendering
         # sample features
         c = sample_feature(t, frame_times, centroid_norm)
         r = sample_feature(t, frame_times, rms_norm)
@@ -459,8 +390,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
         idx2 = min(idx1 + 1, len(palette) - 1)
         blend = palette_idx - idx1
 
-        col_low = palette_colors[idx1]
-        col_high = palette_colors[idx2]
+        col_low = tuple(int(palette[idx1].lstrip("#")[i:i+2], 16) for i in (0,2,4))
+        col_high = tuple(int(palette[idx2].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
         # use RMS for color intensity mixing
         fill_col = tuple(int(col_low[i] * (1-blend) + col_high[i] * blend) for i in range(3))
@@ -496,8 +427,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
                 size = int(4 + (1 - dt/0.08) * 14)
 
                 # randomized color from palette
-                color_idx = int((te * 47) % len(palette_colors))  # deterministic random palette selection
-                twinkle_color = palette_colors[color_idx]
+                color_idx = int((te * 47) % len(palette))  # deterministic random palette selection
+                twinkle_color = tuple(int(palette[color_idx].lstrip("#")[i:i+2], 16) for i in (0,2,4))
                 alpha = int(255*(1-dt/0.08))
 
                 draw.ellipse((x-size, y-size, x+size, y+size), fill=twinkle_color + (alpha,))
@@ -510,8 +441,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
                 thickness = int(3 + (1 - dt/0.5)*8)
 
                 # randomized color from palette
-                color_idx = int((bh * 73) % len(palette_colors))  # deterministic random palette selection
-                ring_color = palette_colors[color_idx]
+                color_idx = int((bh * 73) % len(palette))  # deterministic random palette selection
+                ring_color = tuple(int(palette[color_idx].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
                 draw.ellipse((center[0]-ring_radius, center[1]-ring_radius, center[0]+ring_radius, center[1]+ring_radius),
                              outline=ring_color, width=thickness)
@@ -532,8 +463,8 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
                 if thickness > 2:  # only draw if thick enough to see
                     # randomized color from palette with transparency
-                    color_idx = int((ve * 113) % len(palette_colors))  # deterministic random palette selection
-                    ring_color = palette_colors[color_idx]
+                    color_idx = int((ve * 113) % len(palette))  # deterministic random palette selection
+                    ring_color = tuple(int(palette[color_idx].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
                     # add transparency based on time
                     alpha = int(128 * thickness_fade)  # semi-transparent, fading
@@ -560,45 +491,25 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
                     # paste the ring onto main image
                     img.paste(ring_shape, (0,0), ring_shape)
 
-        # --- Harmonic changes: broad wavy curves ---
-        def draw_wavy_curve(width, height, color, alpha, angle, wave_amplitude, wave_frequency, thickness):
-            """Draw a broad, translucent wavy curve across the entire frame"""
-            curve_shape = Image.new("RGBA", (width, height), (0,0,0,0))
-            curve_draw = ImageDraw.Draw(curve_shape)
+        # --- Harmonic changes: hexagons ---
+        def draw_hexagon(draw_obj, center_x, center_y, size, color, alpha=255):
+            """Draw a hexagon centered at (center_x, center_y) with given size and color"""
+            points = []
+            for i in range(6):
+                angle = i * math.pi / 3  # 60 degrees between each point
+                x = center_x + size * math.cos(angle)
+                y = center_y + size * math.sin(angle)
+                points.append((x, y))
 
-            # Generate wavy curve points
-            points_top = []
-            points_bottom = []
-
-            # Extend beyond frame to handle rotation
-            extended_width = int(width * 1.5)
-            for x in range(-extended_width//4, extended_width):
-                # Create smooth sine wave
-                wave_y = wave_amplitude * math.sin(wave_frequency * x * 2 * math.pi / width)
-
-                # Base y position (center of frame)
-                base_y = height // 2
-
-                # Top and bottom of the thick curve
-                y_top = base_y + wave_y - thickness // 2
-                y_bottom = base_y + wave_y + thickness // 2
-
-                points_top.append((x, y_top))
-                points_bottom.append((x, y_bottom))
-
-            # Create polygon by combining top and reversed bottom points
-            all_points = points_top + points_bottom[::-1]
-            curve_draw.polygon(all_points, fill=color + (alpha,))
-
-            # Apply rotation if needed
-            if abs(angle) > 1:  # Only rotate if angle is significant
-                curve_shape = curve_shape.rotate(angle, expand=False, fillcolor=(0,0,0,0))
-
-            return curve_shape
+            # Create separate shape for alpha blending
+            hex_shape = Image.new("RGBA", (W, H), (0,0,0,0))
+            hex_draw = ImageDraw.Draw(hex_shape)
+            hex_draw.polygon(points, fill=color + (alpha,), outline=color + (alpha,))
+            return hex_shape
 
         for he in harmonic_events:
             dt = t - he
-            if 0 <= dt < 3.5:  # 3.5 second duration, same as before
+            if 0 <= dt < 3.5:  # 3.5 second duration
                 # Slow fade in and out over the full duration
                 fade_progress = dt / 3.5
 
@@ -609,32 +520,29 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
                 else:  # Sustain in middle 40%
                     alpha_factor = 1.0
 
-                # Very low opacity for subtle effect
-                alpha = int(60 * alpha_factor)  # Much lower than hexagons (max 60 vs 180)
+                # Increased opacity for better visibility
+                alpha = int(50 * alpha_factor)  # Max 80% opacity (increased from 30%)
 
-                if alpha > 8:  # Only draw if visible enough
+                if alpha > 15:  # Only draw if visible enough
                     # Deterministic pseudo-random parameters for this event
                     rng = int((he * 1337) % 10000)
 
-                    # Random angle relative to x-axis (-30 to +30 degrees)
-                    angle = ((rng % 60) - 30)
+                    # Random position across the entire frame
+                    x = (rng % W)  # Random x position across full width
+                    y = ((rng // W) % H)  # Random y position across full height
 
-                    # Wave parameters for variety
-                    wave_amplitude = 30 + (rng % 40)  # 30-70px wave height
-                    wave_frequency = 1.5 + ((rng % 200) / 100)  # 1.5-3.5 cycles across frame
-
-                    # Very thick curve with area - up to 1/3 of frame height
-                    max_thickness = H // 3  # 1/3 of frame height (300px for 900px frame)
-                    thickness = max_thickness // 2 + (rng % (max_thickness // 2))  # 150-300px thickness
+                    # Hexagon size - medium to large
+                    base_size = 40 + (rng % 60)  # 40-100px size
+                    size_growth = 1.0 + (dt / 3.5) * 0.3  # Slow growth over time
+                    hex_size = int(base_size * size_growth)
 
                     # Color selection from palette
-                    color_idx = int((he * 199) % len(palette_colors))
-                    curve_color = palette_colors[color_idx]
+                    color_idx = int((he * 199) % len(palette))  # deterministic random palette selection
+                    hex_color = tuple(int(palette[color_idx].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
-                    # Draw the wavy curve
-                    curve_shape = draw_wavy_curve(W, H, curve_color, alpha, angle,
-                                                 wave_amplitude, wave_frequency, thickness)
-                    img.paste(curve_shape, (0,0), curve_shape)
+                    # Draw the hexagon
+                    hex_shape = draw_hexagon(draw, x, y, hex_size, hex_color, alpha)
+                    img.paste(hex_shape, (0,0), hex_shape)
 
         return np.array(img)
 
@@ -683,9 +591,4 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
                         logger=logger,
                         preset='ultrafast',
                         audio_bitrate='128k')  # Explicit audio bitrate
-
-    # Final progress update
-    if progress_callback:
-        progress_callback(1.0)  # 100% complete
-
     return out_path
