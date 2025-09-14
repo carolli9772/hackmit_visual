@@ -6,6 +6,8 @@ export default function ProjectCreator(){
   const [status, setStatus] = useState("");
   const [project, setProject] = useState(null);
   const [videoUrl, setVideoUrl] = useState(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [progress, setProgress] = useState(0);
 
   async function upload(){
     if(!file) return alert("Choose a file");

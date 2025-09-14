@@ -6,7 +6,7 @@ export default function Navbar({ user, onMenuClick, onLogout }){
     <div className="w-full bg-gradient-to-r from-[#B8D8BA] via-[#D9DBBC] to-[#FCDDBC] border-b border-sage/30 text-plum p-4 flex items-center justify-between shadow-sm">
       <div className="flex items-center gap-3">
         <button onClick={onMenuClick} className="p-2 rounded hover:bg-black/10 transition-colors text-plum" aria-label="Open menu">☰</button>
-        <Link to="/" className="text-xl font-light text-plum tracking-wide">SynestheSite</Link>
+        <Link to="/" className="text-xl font-light text-plum tracking-wide">synesthetix</Link>
       </div>
       <div>
         {user ? (
