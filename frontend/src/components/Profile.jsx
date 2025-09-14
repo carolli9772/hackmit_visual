@@ -38,7 +38,7 @@ export default function Profile() {
   return (
     <div className="p-12 max-w-5xl mx-auto">
       {/* User Info Card */}
-      <div className="bg-white shadow-lg rounded-xl p-8 mb-12 border border-gray-200 relative">
+      <div className="bg-white rounded-xl p-8 mb-12 border border-sage/20 relative" style={{boxShadow: '0 0 30px rgba(184, 216, 186, 0.4), 0 0 60px rgba(217, 219, 188, 0.3), 0 0 90px rgba(252, 221, 188, 0.2)'}}>
         {/* Pencil Icon */}
         <button
           onClick={() => setEditing(!editing)}

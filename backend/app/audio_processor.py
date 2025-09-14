@@ -10,6 +10,7 @@ import subprocess
 import threading
 from queue import Queue
 import traceback
+import random
 
 # --- color palettes for keys (12 tonics) --- 
 KEY_PALETTES = {
@@ -509,35 +510,32 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
 
         for he in harmonic_events:
             dt = t - he
-            if 0 <= dt < 3.5:  # 3.5 second duration
-                # Slow fade in and out over the full duration
-                fade_progress = dt / 3.5
+            if 0 <= dt < 8.0:  # Much longer 8 second duration
+                # Very slow fade in and out over the full duration
+                fade_progress = dt / 8.0
 
-                if fade_progress < 0.3:  # Fade in over first 30%
-                    alpha_factor = fade_progress / 0.3
-                elif fade_progress > 0.7:  # Fade out over last 30%
-                    alpha_factor = (1.0 - fade_progress) / 0.3
-                else:  # Sustain in middle 40%
+                if fade_progress < 0.4:  # Fade in over first 40% (3.2 seconds)
+                    alpha_factor = fade_progress / 0.4
+                elif fade_progress > 0.6:  # Fade out over last 40% (3.2 seconds)
+                    alpha_factor = (1.0 - fade_progress) / 0.4
+                else:  # Sustain in middle 20% (1.6 seconds)
                     alpha_factor = 1.0
 
                 # Increased opacity for better visibility
                 alpha = int(50 * alpha_factor)  # Max 80% opacity (increased from 30%)
 
                 if alpha > 15:  # Only draw if visible enough
-                    # Deterministic pseudo-random parameters for this event
-                    rng = int((he * 1337) % 10000)
-
-                    # Random position across the entire frame
-                    x = (rng % W)  # Random x position across full width
-                    y = ((rng // W) % H)  # Random y position across full height
+                    # Truly random position across the entire frame
+                    x = random.randint(0, W - 1)  # Random x position across full width
+                    y = random.randint(0, H - 1)  # Random y position across full height
 
                     # Hexagon size - medium to large
-                    base_size = 40 + (rng % 60)  # 40-100px size
-                    size_growth = 1.0 + (dt / 3.5) * 0.3  # Slow growth over time
+                    base_size = random.randint(40, 100)  # 40-100px size
+                    size_growth = 1.0 + (dt / 8.0) * 0.2  # Much slower growth over 8 seconds
                     hex_size = int(base_size * size_growth)
 
-                    # Color selection from palette
-                    color_idx = int((he * 199) % len(palette))  # deterministic random palette selection
+                    # Random color selection from palette
+                    color_idx = random.randint(0, len(palette) - 1)  # truly random palette selection
                     hex_color = tuple(int(palette[color_idx].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
                     # Draw the hexagon

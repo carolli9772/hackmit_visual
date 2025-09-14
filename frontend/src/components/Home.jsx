@@ -35,7 +35,7 @@ export default function Home({ user }) {
     <div className="max-w-4xl mx-auto">
       <div className="text-center py-20">
         <h1 className="text-5xl font-light text-plum mb-6">Welcome, {name}</h1>
-        <p className="text-lg text-plum font-medium tracking-wide mb-2">Hear the harmony, see the hues.</p>
+        <p className="text-lg text-plum font-medium tracking-wide mb-2">Hear the harmony, see the hues. What do your favorite songs look like?</p>
         <div className="w-16 h-0.5 bg-gradient-to-r from-sage via-peach to-rose mx-auto"></div>
         <div className="mt-6">
           <ProjectCreator onGenerated={handleProjectGenerated} />

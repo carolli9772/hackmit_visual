@@ -68,7 +68,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
               </Link>
             </li>
 
-            <li>
+            {/* <li>
               <Link
                 to="/social"
                 onClick={onClose}
@@ -86,7 +86,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
               >
                 Settings
               </Link>
-            </li>
+            </li> */}
 
             <li>
               <button
