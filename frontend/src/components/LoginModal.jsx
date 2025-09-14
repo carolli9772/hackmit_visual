@@ -58,13 +58,20 @@ export default function LoginModal({ onLogin }) {
     try {
       const id_token = credentialResponse.credential;
       console.log("Google credential received:", id_token?.slice(0, 20), "...");
+      console.log("About to make POST request to /api/auth/google");
+
       const res = await API.post("/api/auth/google", { id_token });
+      console.log("POST request successful, response:", res);
+
       const { access_token, user } = res.data;
+      console.log("Google login successful:", { access_token: access_token?.slice(0, 20) + "...", user });
       setAuth(access_token); // ✅ save token + update Axios
       onLogin(access_token, user);
       setVisible(false);
     } catch (err) {
-      console.error("Google login failed", err.response?.data || err.message);
+      console.error("Google login failed - Full error:", err);
+      console.error("Error response:", err.response);
+      console.error("Error message:", err.message);
       alert(
         "Google login failed: " + (err.response?.data?.detail || err.message)
       );
@@ -132,10 +139,19 @@ export default function LoginModal({ onLogin }) {
         <div className="flex justify-center">
           <GoogleLogin
             onSuccess={handleGoogleLogin}
-            onError={() => {
-              console.log("Google login error");
+            onError={(error) => {
+              console.error("Google login error:", error);
               alert("Google login error");
             }}
+            type="standard"
+            theme="outline"
+            size="large"
+            text="signin_with"
+            shape="rectangular"
+            logo_alignment="left"
+            width="280"
+            locale="en"
+            click_listener={() => {}}
           />
         </div>
       </div>

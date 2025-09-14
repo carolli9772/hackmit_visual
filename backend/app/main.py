@@ -2,8 +2,11 @@ import os
 import requests
 from pathlib import Path
 import aiofiles
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict
 
-from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, BackgroundTasks
+from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -31,6 +34,33 @@ from .audio_processor import generate_wallpaper_video
 # App setup
 # --------------------------
 app = FastAPI(title="Synesthesia Hack Backend")
+
+# WebSocket connection manager
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: Dict[str, WebSocket] = {}
+
+    async def connect(self, websocket: WebSocket, project_id: str):
+        await websocket.accept()
+        self.active_connections[project_id] = websocket
+
+    def disconnect(self, project_id: str):
+        if project_id in self.active_connections:
+            del self.active_connections[project_id]
+
+    async def send_progress(self, project_id: str, progress: float):
+        if project_id in self.active_connections:
+            try:
+                await self.active_connections[project_id].send_json({
+                    "type": "progress",
+                    "progress": progress * 100  # Convert to percentage
+                })
+            except:
+                # Connection closed, remove it
+                self.disconnect(project_id)
+
+manager = ConnectionManager()
+executor = ThreadPoolExecutor(max_workers=2)  # Limit concurrent video generations
 
 # Enable CORS for frontend origins
 origins = [
@@ -157,6 +187,16 @@ async def upload_audio(
     proj = create_project(current_user.id, str(out_path))
     return {"project_id": proj.id, "audio_path": str(out_path)}
 
+@app.websocket("/ws/progress/{project_id}")
+async def websocket_progress(websocket: WebSocket, project_id: str):
+    await manager.connect(websocket, project_id)
+    try:
+        while True:
+            # Keep connection alive
+            await asyncio.sleep(1)
+    except WebSocketDisconnect:
+        manager.disconnect(project_id)
+
 
 @app.post("/api/projects/generate/{project_id}")
 async def generate_project(
@@ -170,12 +210,41 @@ async def generate_project(
         if not proj or proj.user_id != current_user.id:
             raise HTTPException(404, "Project not found")
 
-    # Generate video
+    # Generate video with progress updates
     audio_path = proj.audio_path
     out_video = VIDEO_DIR / f"proj_{project_id}.mp4"
+
     try:
-        generate_wallpaper_video(audio_path, str(out_video))
+        # Create progress callback for WebSocket updates
+        async def progress_callback(progress: float):
+            await manager.send_progress(str(project_id), progress)
+
+        # Run video generation in thread pool with progress updates
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(
+            executor,
+            lambda: generate_wallpaper_video(
+                audio_path,
+                str(out_video),
+                progress_callback=lambda p: asyncio.run_coroutine_threadsafe(
+                    progress_callback(p), loop
+                ).result() if p else None
+            )
+        )
+
+        # Send completion
+        await manager.send_progress(str(project_id), 1.0)
+
     except Exception as e:
+        # Send error via WebSocket
+        if str(project_id) in manager.active_connections:
+            try:
+                await manager.active_connections[str(project_id)].send_json({
+                    "type": "error",
+                    "message": str(e)
+                })
+            except:
+                pass
         raise HTTPException(500, f"Generation failed: {e}")
 
     update_project_video_path(project_id, str(out_video))

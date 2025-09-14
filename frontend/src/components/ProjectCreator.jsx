@@ -8,10 +8,14 @@ export default function ProjectCreator(){
   const [videoUrl, setVideoUrl] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [websocket, setWebsocket] = useState(null);
 
   async function upload(){
     if(!file) return alert("Choose a file");
     setStatus("Uploading audio...");
+    setIsGenerating(false);
+    setProgress(0);
+    setVideoUrl(null);
     const form = new FormData();
     form.append("file", file);
     try {
@@ -20,6 +24,28 @@ export default function ProjectCreator(){
       const res = await API.post("/api/projects/upload", form, { headers: {'Content-Type':'multipart/form-data'} });
       setProject(res.data);
       setStatus("Uploaded, generating art...");
+      setIsGenerating(true);
+      setProgress(0);
+
+      // Connect to WebSocket for progress updates
+      const ws = new WebSocket(`ws://localhost:8000/ws/progress/${res.data.project_id}`);
+      setWebsocket(ws);
+
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.type === 'progress') {
+          setProgress(data.progress);
+        } else if (data.type === 'error') {
+          setStatus(`Error: ${data.message}`);
+          setIsGenerating(false);
+        }
+      };
+
+      ws.onerror = () => {
+        setStatus("Connection error");
+        setIsGenerating(false);
+      };
+
       // trigger generation
       await API.post(`/api/projects/generate/${res.data.project_id}`);
       setStatus("Generation complete");
@@ -33,9 +59,25 @@ export default function ProjectCreator(){
       );
       const url = URL.createObjectURL(vidRes.data);
       setVideoUrl(url);
+      setIsGenerating(false);
+      setProgress(100);
+
+      // Close WebSocket
+      if (ws) {
+        ws.close();
+        setWebsocket(null);
+      }
     } catch(err){
       console.error(err);
       setStatus("Error: " + (err?.response?.data?.detail || err.message));
+      setIsGenerating(false);
+      setProgress(0);
+
+      // Close WebSocket on error
+      if (websocket) {
+        websocket.close();
+        setWebsocket(null);
+      }
     }
   }
 
@@ -71,6 +113,22 @@ export default function ProjectCreator(){
         </div>
       </div>
       {status && <p className="mt-4 text-sm text-plum font-medium text-center">{status}</p>}
+
+      {/* Progress bar */}
+      {isGenerating && (
+        <div className="mt-4">
+          <div className="flex justify-between text-xs text-plum mb-1">
+            <span>Generating...</span>
+            <span>{Math.round(progress)}%</span>
+          </div>
+          <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-sage via-cream to-peach rounded-full transition-all duration-300 ease-out"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {videoUrl && (
         <div className="mt-8 text-center">

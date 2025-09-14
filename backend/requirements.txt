@@ -12,3 +12,6 @@ moviepy
 Pillow
 ffmpeg-python
 matplotlib
+tqdm
+websockets
+proglog

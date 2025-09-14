@@ -45,7 +45,7 @@ export default function Sidebar({ open, onClose, onLogout }) {
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-sage to-peach flex items-center justify-center text-white font-light">
               ♪
             </div>
-            <div className="text-lg font-medium text-gray-800 tracking-wide">SynestheSite</div>
+            <div className="text-lg font-medium text-gray-800 tracking-wide">Synesthetix</div>
           </div>
           <button
             onClick={onClose}
