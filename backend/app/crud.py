@@ -18,13 +18,17 @@ def create_project(user_id: int, audio_path: str):
         s.add(proj); s.commit(); s.refresh(proj)
         return proj
 
-def update_project_video_path(project_id: int, video_path: str):
-    with Session(engine) as s:
-        p = s.get(Project, project_id)
-        if not p: return None
-        p.video_path = video_path
-        s.add(p); s.commit(); s.refresh(p)
-        return p
+def update_project_video_path(project_id: int, video_url: str):
+    with Session(engine) as session:
+        proj = session.get(Project, project_id)
+        if not proj:
+            return None
+        proj.video_path = video_url
+        session.add(proj)
+        session.commit()
+        session.refresh(proj)
+        return proj
+
     
 def get_user_by_email(session: Session, email: str):
     """

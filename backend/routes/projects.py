@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
-from sqlmodel import Session
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Request
+from sqlmodel import Session, select
 from pathlib import Path
 import aiofiles, os, asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -111,3 +111,49 @@ def get_project_video(project_id: int, current_user: User = Depends(get_current_
         return {"url": url}
     except Exception as e:
         raise HTTPException(500, f"Could not generate presigned URL: {e}")
+    
+@router.put("/{project_id}")
+def update_project(
+    project_id: int,
+    data: dict,
+    current_user: User = Depends(get_current_user),
+):
+    with Session(engine) as s:
+        project = s.get(Project, project_id)
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        if project.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Not authorized")
+
+        # Update only allowed fields
+        if "title" in data:
+            project.title = data["title"]
+        if "isPublic" in data:
+            project.is_public = data["isPublic"]
+
+        s.add(project)
+        s.commit()
+        s.refresh(project)
+
+        return {
+            "id": project.id,
+            "title": project.title,
+            "video_path": project.video_path,
+            "audio_path": project.audio_path,
+            "isPublic": project.is_public,
+        }
+@router.get("/projects/explore")
+def explore_art(request: Request):
+    with Session(engine) as s:
+        projects = s.exec(select(Project).where(Project.is_public == True).order_by(Project.created_at.desc())).all()
+        return [
+            {
+                "id": p.id,
+                "title": p.title,
+                "video_path": get_media_url(request, p.video_path),  # <-- absolute URL
+                "user_id": p.user_id,
+            }
+            for p in projects
+        ]

@@ -69,26 +69,6 @@ export default function Sidebar({ open, onClose, onLogout }) {
             </li>
 
             <li>
-              <Link
-                to="/social"
-                onClick={onClose}
-                className="block px-6 py-3 rounded-full hover:bg-peach/10 text-gray-600 hover:text-gray-800 transition-all font-medium"
-              >
-                Social
-              </Link>
-            </li>
-
-            <li>
-              <Link
-                to="/settings"
-                onClick={onClose}
-                className="block px-6 py-3 rounded-full hover:bg-cream/20 text-gray-600 hover:text-gray-800 transition-all font-medium"
-              >
-                Settings
-              </Link>
-            </li>
-
-            <li>
               <button
                 onClick={() => { onClose?.(); onLogout?.(); }}
                 className="w-full text-left px-6 py-3 rounded-full hover:bg-rose/10 text-gray-600 hover:text-rose transition-all font-medium"
