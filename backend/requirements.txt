@@ -12,3 +12,4 @@ moviepy
 Pillow
 ffmpeg-python
 matplotlib
+boto3

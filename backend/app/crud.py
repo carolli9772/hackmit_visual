@@ -1,7 +1,7 @@
 from sqlmodel import Session, select, SQLModel
 from .models import User, Project
-from .auth import get_password_hash
-from .auth import engine
+from .auth_utils import get_password_hash
+from backend.app.database import engine
 
 def init_db():
     SQLModel.metadata.create_all(engine)
@@ -25,3 +25,11 @@ def update_project_video_path(project_id: int, video_path: str):
         p.video_path = video_path
         s.add(p); s.commit(); s.refresh(p)
         return p
+    
+def get_user_by_email(session: Session, email: str):
+    """
+    Look up a user by their email. Returns User object or None.
+    """
+    statement = select(User).where(User.email == email)
+    result = session.exec(statement).first()
+    return result

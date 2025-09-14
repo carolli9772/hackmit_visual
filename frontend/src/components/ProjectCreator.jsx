@@ -14,8 +14,10 @@ export default function ProjectCreator(){
     form.append("file", file);
     try {
       const token = localStorage.getItem("token");
-      if(token) setAuth(token);
-      const res = await API.post("/api/projects/upload", form, { headers: {'Content-Type':'multipart/form-data'} });
+      if (token) setAuth(token);
+      const res = await API.post("/api/projects/upload", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
       setProject(res.data);
       setStatus("Uploaded, generating art...");
       // trigger generation
@@ -24,13 +26,9 @@ export default function ProjectCreator(){
 
       // ✅ Fetch video blob with Authorization header
       const vidRes = await API.get(
-        `/api/projects/${res.data.project_id}/video`,
-        {
-          responseType: "blob",
-        }
+        `/api/projects/${res.data.project_id}/video`
       );
-      const url = URL.createObjectURL(vidRes.data);
-      setVideoUrl(url);
+      setVideoUrl(vidRes.data.url); // presigned S3 URL
     } catch(err){
       console.error(err);
       setStatus("Error: " + (err?.response?.data?.detail || err.message));
