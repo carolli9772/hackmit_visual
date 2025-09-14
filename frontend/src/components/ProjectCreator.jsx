@@ -21,8 +21,16 @@ export default function ProjectCreator(){
       // trigger generation
       await API.post(`/api/projects/generate/${res.data.project_id}`);
       setStatus("Generation complete");
-      const base = API.defaults.baseURL || "http://localhost:8000";
-      setVideoUrl(`${base}/api/projects/${res.data.project_id}/video`);
+
+      // ✅ Fetch video blob with Authorization header
+      const vidRes = await API.get(
+        `/api/projects/${res.data.project_id}/video`,
+        {
+          responseType: "blob",
+        }
+      );
+      const url = URL.createObjectURL(vidRes.data);
+      setVideoUrl(url);
     } catch(err){
       console.error(err);
       setStatus("Error: " + (err?.response?.data?.detail || err.message));
