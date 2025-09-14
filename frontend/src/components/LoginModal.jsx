@@ -75,50 +75,61 @@ export default function LoginModal({ onLogin }) {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div className="bg-white p-6 rounded w-96">
-        <h3 className="text-xl mb-4">Sign in / Sign up</h3>
+      <div className="bg-white/95 border border-sage/20 shadow-lg p-8 rounded-2xl w-96 max-w-md mx-4">
+        <h3 className="text-2xl font-light text-plum mb-6 text-center tracking-wide">Sign in / Sign up</h3>
+        <div className="w-12 h-0.5 bg-gradient-to-r from-sage via-peach to-rose mx-auto mb-6"></div>
 
         {/* Email/password form */}
         <input
-          className="border p-2 w-full mb-2"
+          className="w-full p-3 mb-4 border border-sage/30 rounded-full text-plum placeholder-plum/70 focus:outline-none focus:border-sage focus:ring-2 focus:ring-sage/20 transition-all"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="email"
+          placeholder="Email address"
         />
         <input
           type="password"
-          className="border p-2 w-full mb-2"
+          className="w-full p-3 mb-4 border border-sage/30 rounded-full text-plum placeholder-plum/70 focus:outline-none focus:border-sage focus:ring-2 focus:ring-sage/20 transition-all"
           value={pw}
           onChange={(e) => setPw(e.target.value)}
-          placeholder="password"
+          placeholder="Password"
         />
         <input
-          className="border p-2 w-full mb-2"
+          className="w-full p-3 mb-6 border border-sage/30 rounded-full text-gray-700 placeholder-gray-500 focus:outline-none focus:border-sage focus:ring-2 focus:ring-sage/20 transition-all"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="name (register only)"
+          placeholder="Full name (for registration only)"
         />
 
-        <div className="flex justify-between">
+        <div className="flex flex-col gap-3 mb-6">
           <button
             onClick={login}
-            className="bg-blue-600 text-white px-3 py-1 rounded"
+            className="w-full bg-gradient-to-r from-[#B8D8BA] to-[#D9DBBC] text-plum px-6 py-3 rounded-full hover:from-[#B8D8BA]/90 hover:to-[#D9DBBC]/90 transition-all font-medium shadow-sm"
           >
             Login
           </button>
           <button
             onClick={register}
-            className="bg-green-600 text-white px-3 py-1 rounded"
+            className="w-full bg-gradient-to-r from-[#D9DBBC] to-[#FCDDBC] text-plum px-6 py-3 rounded-full hover:from-[#D9DBBC]/90 hover:to-[#FCDDBC]/90 transition-all font-medium shadow-sm"
           >
             Register
           </button>
-          <button onClick={() => setVisible(false)} className="px-3 py-1">
+          <button
+            onClick={() => setVisible(false)}
+            className="w-full text-plum/70 hover:text-plum px-6 py-2 rounded-full transition-colors font-light"
+          >
             Cancel
           </button>
         </div>
 
+        {/* Divider */}
+        <div className="flex items-center mb-4">
+          <div className="flex-1 h-px bg-gray-300"></div>
+          <span className="px-3 text-sm text-plum/70 font-light">or continue with</span>
+          <div className="flex-1 h-px bg-gray-300"></div>
+        </div>
+
         {/* Google login */}
-        <div className="mt-4 flex justify-center">
+        <div className="flex justify-center">
           <GoogleLogin
             onSuccess={handleGoogleLogin}
             onError={() => {
