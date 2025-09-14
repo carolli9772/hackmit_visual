@@ -1,10 +1,11 @@
 import os, math, tempfile, numpy as np
 from moviepy.editor import VideoClip, AudioFileClip
 from PIL import Image, ImageDraw, ImageFilter
-import librosa
+import librosa, scipy.signal
 import librosa.display
 from typing import List, Dict, Any
 from datetime import timedelta
+import subprocess, os
 
 # --- color palettes for keys (12 tonics) --- simple example palettes
 KEY_PALETTES = {
@@ -17,6 +18,15 @@ KEY_PALETTES = {
 
 TONIC_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
 
+def ensure_wav(audio_path):
+    """
+    Convert audio to a temporary WAV file for MoviePy compatibility.
+    """
+    wav_path = os.path.splitext(audio_path)[0] + "_temp.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-i", audio_path, "-ac", "2", "-ar", "44100", wav_path
+    ], check=True)
+    return wav_path
 def estimate_key(y, sr):
     # simple heuristic: mean chroma -> largest index = tonic
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
@@ -76,34 +86,46 @@ def choose_palette_for_key(key_str):
 
 def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia", fps=30):
     """
-    Loads audio, extracts features, then renders a video where:
-    - main shape pulses at tempo
-    - sharpness depends on spectral centroid
-    - saturation depends on RMS
-    - small embellishments appear at high-frequency events
+    Loads audio, extracts features, then renders a video with synced audio.
     """
-    # load audio
+    # --- STEP 1: load audio for analysis (librosa) ---
     y, sr = librosa.load(audio_path, sr=22050, mono=True)
-    duration = librosa.get_duration(y=y, sr=sr)
+
+    # Split audio into harmonic (melody/chords) and percussive (drums) layers
+    y_harmonic, y_percussive = librosa.effects.hpss(y)
+
+    # Treat harmonic as "background music"
+    analysis_bg = detect_beats_and_onsets(y_harmonic, sr)
+    bg_rms = analysis_bg["frame_rms"]
+    bg_frame_times = analysis_bg["frame_times"]
+
+    # Normalize background energy
+    bg_rms_norm = (bg_rms - bg_rms.min()) / (bg_rms.max() - bg_rms.min() + 1e-6)
+
+    # (Optional) You can also use y_percussive to drive drum stripes/flashes
+    analysis_drums = detect_beats_and_onsets(y_percussive, sr)
+    drum_rms = analysis_drums["frame_rms"]
+    drum_frame_times = analysis_drums["frame_times"]
+    drum_rms_norm = (drum_rms - drum_rms.min()) / (drum_rms.max() - drum_rms.min() + 1e-6)
+
+    # Detect beats and onsets
     analysis = detect_beats_and_onsets(y, sr)
     inst = detect_instrument_events(y, sr)
     key = estimate_key(y, sr)
     palette = choose_palette_for_key(key)
 
-    # normalize feature arrays to 0..1
+    # normalize feature arrays
     centroid = analysis["frame_centroid"]
     rms = analysis["frame_rms"]
-    # avoid zero-divide
-    if centroid.max() - centroid.min() > 1e-6:
-        centroid_norm = (centroid - centroid.min()) / (centroid.max() - centroid.min())
-    else:
-        centroid_norm = np.zeros_like(centroid)
-    if rms.max() - rms.min() > 1e-6:
-        rms_norm = (rms - rms.min()) / (rms.max() - rms.min())
-    else:
-        rms_norm = np.zeros_like(rms)
 
+    centroid_norm = (centroid - centroid.min()) / (centroid.max() - centroid.min() + 1e-6)
+    rms_norm = (rms - rms.min()) / (rms.max() - rms.min() + 1e-6)
     frame_times = analysis["frame_times"]
+
+    # --- STEP 2: load audio for MoviePy (convert if needed) ---
+    wav_path = ensure_wav(audio_path)
+    audio = AudioFileClip(wav_path)
+    duration = audio.duration
 
     # helper to sample centroid/rms at time t
     def sample_feature(t, times, arr, default=0.0):
@@ -112,12 +134,13 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
         if idx >= len(arr): idx = len(arr) - 1
         return float(arr[idx])
 
-    W, H = 1080, 1920  # vertical wallpaper default (phone)
+    W, H = 1440, 1440  # more square
     base_bg = tuple(int(palette[0].lstrip("#")[i:i+2], 16) for i in (0,2,4))
     accent = tuple(int(palette[-1].lstrip("#")[i:i+2], 16) for i in (0,2,4))
 
     beat_times = analysis["beat_times"]
     # create a beat envelope function (attenuated Gaussian at beats)
+
     def beat_envelope(t):
         # take nearest beat
         if len(beat_times) == 0:
@@ -137,67 +160,115 @@ def generate_wallpaper_video(audio_path: str, out_path: str, title="synesthesia"
     from PIL import ImageFont
     # MoviePy frame generator
     def make_frame(t):
-        # base image
+        # base image (square canvas)
         img = Image.new("RGB", (W, H), base_bg)
         draw = ImageDraw.Draw(img)
 
         # sample features
         c = sample_feature(t, frame_times, centroid_norm)
         r = sample_feature(t, frame_times, rms_norm)
+        bg = sample_feature(t, bg_frame_times, bg_rms_norm) if "bg_frame_times" in globals() else 0
 
         # main radius modulated by beat + rms
-        base_radius = int(min(W, H) * 0.28)
+        base_radius = int(min(W, H) * 0.25)
         pulse = beat_envelope(t) * (0.35 + 0.65 * r)
         radius = int(base_radius * (1.0 + 0.6 * pulse))
 
-        # shape sharpness: centroid -> polygon sides (higher = more corners)
-        sides = int(3 + c * 9)  # 3..12 sides
-        # draw center polygon approximated as circle with mask for softness
-        center = (W//2, H//2 - 150)
-        # create a circular gradient/shape
-        shape = Image.new("RGBA", img.size, (0,0,0,0))
-        sd = ImageDraw.Draw(shape)
-        # color modulation by rms: interpolate between palette[1] and palette[-1]
-        col_low = tuple(int(palette[1].lstrip("#")[i:i+2], 16) for i in (0,2,4))
-        col_high = tuple(int(palette[2].lstrip("#")[i:i+2], 16) for i in (0,2,4)) if len(palette)>2 else accent
-        fill_col = tuple(int(col_low[i] * (1-r) + col_high[i]*r) for i in range(3))
-        # draw ellipse as base
-        sd.ellipse((center[0]-radius, center[1]-radius, center[0]+radius, center[1]+radius), fill=fill_col+(230,))
+        # center in the middle of the square
+        center = (W // 2, H // 2)
 
-        # apply softness based on centroid (higher centroid -> sharper -> less blur)
+        # --- Foreground main shape ---
+        shape = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shape)
+        col_low = tuple(int(palette[1].lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+        col_high = tuple(int(palette[2].lstrip("#")[i:i+2], 16) for i in (0, 2, 4)) if len(palette) > 2 else accent
+        fill_col = tuple(int(col_low[i] * (1-r) + col_high[i] * r) for i in range(3))
+        sd.ellipse(
+            (center[0]-radius, center[1]-radius, center[0]+radius, center[1]+radius),
+            fill=fill_col + (230,)
+        )
         blur_amount = max(0, 18 - int(c * 18))
         if blur_amount > 0:
             shape = shape.filter(ImageFilter.GaussianBlur(radius=blur_amount))
+        img.paste(shape, (0, 0), shape)
 
-        img.paste(shape, (0,0), shape)
+        # --- Background harmonic layer: pinker circle ---
+        if bg > 0.3:
+            bg_radius = int(base_radius * (1.3 + 0.5 * bg))
+            pink = (255, 105, 180)  # hot pink
+            draw.ellipse(
+                (center[0]-bg_radius, center[1]-bg_radius, center[0]+bg_radius, center[1]+bg_radius),
+                outline=pink,
+                width=6
+            )
 
-        # small embellishments: twinkles (high events)
+        # --- Twinkles (high events) ---
         for te in twinkles:
             dt = abs(t - te)
             if dt < 0.08:
-                # draw small star near random positions around center
-                rng = int((te*1000) % 300)  # deterministic-ish pseudo-random
-                angle = (rng % 360) * math.pi/180
-                dist = 0.5 * radius + ((rng%100)/100)*radius
-                x = int(center[0] + math.cos(angle)*dist)
-                y = int(center[1] + math.sin(angle)*dist)
-                size = int(4 + (1 - dt/0.08) * 14)
-                draw.ellipse((x-size, y-size, x+size, y+size), fill=(255,255,255, int(255*(1-dt/0.08))))
+                rng = int((te * 1000) % 300)
+                angle = (rng % 360) * math.pi / 180
+                dist = 0.5 * radius + ((rng % 100) / 100) * radius
+                x = int(center[0] + math.cos(angle) * dist)
+                y = int(center[1] + math.sin(angle) * dist)
+                size = int(4 + (1 - dt / 0.08) * 14)
+                draw.ellipse(
+                    (x-size, y-size, x+size, y+size),
+                    fill=(255, 255, 255, int(255 * (1 - dt / 0.08)))
+                )
 
-        # bass hits -> subtle radial rings
+        # --- Bass hits: radial rings ---
         for bh in bass_hits:
             dt = t - bh
             if 0 <= dt < 0.5:
-                ring_radius = int(radius * (1.0 + dt*2.0))
-                thickness = int(3 + (1 - dt/0.5)*8)
-                draw.ellipse((center[0]-ring_radius, center[1]-ring_radius, center[0]+ring_radius, center[1]+ring_radius),
-                             outline=accent, width=thickness)
+                ring_radius = int(radius * (1.0 + dt * 2.0))
+                thickness = int(3 + (1 - dt / 0.5) * 8)
+                draw.ellipse(
+                    (center[0]-ring_radius, center[1]-ring_radius,
+                    center[0]+ring_radius, center[1]+ring_radius),
+                    outline=accent,
+                    width=thickness
+                )
 
-        # small decorative corner shapes (static)
+        # --- Extra visuals ---
+        # High centroid -> polygons
+        if c > 0.7:
+            poly_sides = 6 if c < 0.85 else 8
+            poly_radius = int(80 + 120 * r)
+            poly_center = (W // 2, H // 2 + int(H * 0.3))  # place below main shape
+            vertices = [
+                (poly_center[0] + poly_radius * math.cos(2 * math.pi * i / poly_sides),
+                poly_center[1] + poly_radius * math.sin(2 * math.pi * i / poly_sides))
+                for i in range(poly_sides)
+            ]
+            draw.polygon(vertices, outline=accent, fill=None, width=4)
+
+        # Bass energy -> waves at the bottom
+        if r > 0.5 and any(abs(t - bh) < 0.2 for bh in bass_hits):
+            for j in range(3):
+                wave_y = H - 150 - j * 40
+                for x in range(0, W, 20):
+                    offset = int(20 * math.sin(0.05 * x + 10 * t + j))
+                    draw.line(
+                        [(x, wave_y+offset), (x+20, wave_y+offset)],
+                        fill=col_high,
+                        width=3
+                    )
+
+        # --- Static corner decoration ---
         corner_size = 80
-        draw.rectangle((40, H - 40 - corner_size, 40 + corner_size, H - 40), fill=palette[3] if len(palette)>3 else "#ffffff")
+        draw.rectangle(
+            (40, 40, 40+corner_size, 40+corner_size),
+            fill=palette[3] if len(palette) > 3 else "#ffffff"
+        )
+        draw.rectangle(
+            (W-40-corner_size, H-40-corner_size, W-40, H-40),
+            fill=palette[3] if len(palette) > 3 else "#ffffff"
+        )
 
         return np.array(img)
+
+
 
     # build video clip
     clip = VideoClip(make_frame, duration=duration)
